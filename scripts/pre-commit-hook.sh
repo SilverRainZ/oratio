@@ -57,8 +57,6 @@ run_check "Checking for compilation errors (cargo check)" "cargo check --all-tar
 run_check "Linting with Clippy (cargo clippy)" "cargo clippy --all-targets -- -D warnings"
 run_check "Running tests (cargo test)" "cargo test --all-targets"
 
-echo ""
-echo "${GREEN}All checks passed. Proceeding with commit.${NC}"
 
 # 脚本正常退出
 exit 0
