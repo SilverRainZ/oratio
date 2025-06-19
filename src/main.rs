@@ -1,13 +1,53 @@
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use clap::{Args, Parser, Subcommand};
 use cpal::StreamConfig;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
+use wl_clipboard_rs::copy::{MimeType, Options, Source};
+
+/// FunASR 交互式语音识别客户端
+#[derive(Parser)]
+#[command(name = "rust_audio_client")]
+#[command(about = "A FunASR speech recognition client", long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// 运行语音识别
+    Run(RunArgs),
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// 交互式模式 - 手动控制录音开始和停止
+    #[arg(long)]
+    interactive: bool,
+
+    /// 自动输入模式 - 将识别结果复制到剪贴板
+    #[arg(long)]
+    with_auto_input: bool,
+
+    /// 音频静音阈值（0.0-1.0），低于此值视为静音
+    #[arg(long, default_value = "0.10")]
+    silence_threshold: f32,
+
+    /// 静音持续时间（秒），超过此时间则停止录音
+    #[arg(long, default_value = "2.0")]
+    silence_duration: f32,
+
+    /// 音频输出文件路径（可选）- 如果指定，将保存录音为WAV文件
+    #[arg(long)]
+    output: Option<String>,
+}
 
 /// FunASR 配置消息 (首次连接)
 /// 参考文档: https://github.com/modelscope/FunASR/blob/main/runtime/docs/websocket_protocol_zh.md
@@ -41,6 +81,7 @@ struct EndMessage {
 
 /// FunASR 响应消息格式
 /// 参考文档: https://github.com/modelscope/FunASR/blob/main/runtime/docs/websocket_protocol_zh.md
+#[allow(dead_code)]
 #[derive(Deserialize, Debug)]
 struct ResponseMessage {
     /// 推理模式: "offline"/"2pass-online"/"2pass-offline"
@@ -60,22 +101,26 @@ struct ResponseMessage {
     wav_name: String,
 }
 
-/// 音频缓冲区，支持动态采样率
+/// 音频缓冲区，支持动态采样率和音量检测
 #[derive(Clone)]
 struct AudioBuffer {
     samples: Arc<Mutex<Vec<f32>>>,
     is_recording: Arc<Mutex<bool>>,
     input_sample_rate: Arc<Mutex<u32>>,
     input_channels: Arc<Mutex<u16>>,
+    last_audio_time: Arc<Mutex<Option<Instant>>>,
+    silence_threshold: Arc<Mutex<f32>>,
 }
 
 impl AudioBuffer {
-    fn new() -> Self {
+    fn new(silence_threshold: f32) -> Self {
         Self {
             samples: Arc::new(Mutex::new(Vec::new())),
             is_recording: Arc::new(Mutex::new(false)),
             input_sample_rate: Arc::new(Mutex::new(44100)),
             input_channels: Arc::new(Mutex::new(2)),
+            last_audio_time: Arc::new(Mutex::new(None)),
+            silence_threshold: Arc::new(Mutex::new(silence_threshold)),
         }
     }
 
@@ -87,6 +132,7 @@ impl AudioBuffer {
     fn start_recording(&self) {
         *self.is_recording.lock().unwrap() = true;
         self.samples.lock().unwrap().clear();
+        *self.last_audio_time.lock().unwrap() = Some(Instant::now());
         println!("🔴 开始录音...");
     }
 
@@ -131,9 +177,43 @@ impl AudioBuffer {
             mono_samples
         };
 
+        // 检测音频活动
+        let has_audio = self.detect_audio_activity(&resampled);
+        if has_audio {
+            *self.last_audio_time.lock().unwrap() = Some(Instant::now());
+        }
+
         // 添加到缓冲区
         self.samples.lock().unwrap().extend_from_slice(&resampled);
     }
+
+    fn detect_audio_activity(&self, samples: &[f32]) -> bool {
+        let threshold = *self.silence_threshold.lock().unwrap();
+        let rms = calculate_rms(samples);
+        rms > threshold
+    }
+
+    fn should_stop_auto_recording(&self, silence_duration: Duration) -> bool {
+        if let Some(last_time) = *self.last_audio_time.lock().unwrap() {
+            last_time.elapsed() > silence_duration
+        } else {
+            false
+        }
+    }
+
+    fn has_audio(&self) -> bool {
+        !self.samples.lock().unwrap().is_empty()
+    }
+}
+
+// 计算音频的RMS值来检测音量
+fn calculate_rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+
+    let sum_of_squares: f32 = samples.iter().map(|&s| s * s).sum();
+    (sum_of_squares / samples.len() as f32).sqrt()
 }
 
 // 简单的线性插值重采样
@@ -213,13 +293,9 @@ fn save_wav_file(
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("🎤 FunASR 交互式录音识别客户端");
-    println!("📋 使用方法：按 Enter 开始录音，再按 Enter 停止录音并获取识别结果");
-    println!("🚪 输入 'quit' 或 'exit' 退出程序\n");
-
-    // 音频设备初始化
+async fn setup_audio_device(
+    silence_threshold: f32,
+) -> Result<(impl StreamTrait, AudioBuffer), Box<dyn std::error::Error>> {
     let host = cpal::default_host();
     let device = host.default_input_device().ok_or("未找到音频输入设备")?;
 
@@ -228,7 +304,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = device.default_input_config()?;
     println!("📊 原始设备配置: {:?}", config);
 
-    // 获取设备的原始配置
     let input_sample_rate = config.sample_rate().0;
     let input_channels = config.channels();
 
@@ -241,10 +316,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stream_config = StreamConfig {
         channels: input_channels,
         sample_rate: config.sample_rate(),
-        buffer_size: cpal::BufferSize::Fixed(1024), // 增大缓冲区提高质量
+        buffer_size: cpal::BufferSize::Fixed(1024),
     };
 
-    let audio_buffer = AudioBuffer::new();
+    let audio_buffer = AudioBuffer::new(silence_threshold);
     audio_buffer.set_input_format(input_sample_rate, input_channels);
     let buffer_clone = audio_buffer.clone();
 
@@ -259,23 +334,159 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
     )?;
 
-    // 启动音频录制
     stream.play()?;
     println!("🎵 音频设备已就绪\n");
 
-    // 连接到 FunASR WebSocket 服务器 (不使用 SSL)
+    Ok((stream, audio_buffer))
+}
+
+async fn connect_funasr() -> Result<
+    (
+        futures_util::stream::SplitSink<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+            Message,
+        >,
+        futures_util::stream::SplitStream<
+            tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >,
+        >,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let url = "ws://127.0.0.1:10095";
     println!("🌐 正在连接到 FunASR 服务器: {}", url);
 
     let (ws_stream, _) = connect_async(url).await?;
     println!("✅ WebSocket 连接成功！");
 
-    let (mut write, mut read) = ws_stream.split();
+    let (write, read) = ws_stream.split();
+    Ok((write, read))
+}
 
-    println!("🎯 开始交互式录音识别");
+async fn process_audio_recognition(
+    samples: Vec<f32>,
+    write: &mut futures_util::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        Message,
+    >,
+    read: &mut futures_util::stream::SplitStream<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    >,
+    with_auto_input: bool,
+    output_path: Option<&str>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if samples.is_empty() {
+        return Err("没有录制到音频数据".into());
+    }
+
+    if samples.len() < 8000 {
+        println!("⚠️ 录音时间较短 ({:.2}秒)", samples.len() as f32 / 16000.0);
+    }
+
+    // 如果指定了输出路径，则保存音频文件
+    if let Some(path) = output_path {
+        if let Err(e) = save_wav_file(&samples, 16000, path) {
+            eprintln!("❌ 保存音频文件失败: {}", e);
+        }
+    }
+
+    // 发送配置消息
+    let config_msg = ConfigMessage {
+        mode: "offline".to_string(),
+        chunk_size: vec![5, 10, 5],
+        audio_fs: 16000,
+        wav_name: "my".to_string(),
+        wav_format: "pcm".to_string(),
+        is_speaking: true,
+        hotwords: "".to_string(),
+        itn: true,
+    };
+
+    let config_json = serde_json::to_string(&config_msg)?;
+    write.send(Message::Text(config_json.into())).await?;
+
+    // 发送音频数据
+    let pcm_data = convert_f32_to_pcm16(&samples);
+    write.send(Message::Binary(pcm_data.into())).await?;
+
+    // 发送结束标志
+    let end_msg = EndMessage { is_speaking: false };
+    let end_json = serde_json::to_string(&end_msg)?;
+    write.send(Message::Text(end_json.into())).await?;
+
+    // 等待识别结果
+    let timeout = tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(message) = read.next().await {
+            match message {
+                Ok(Message::Text(text)) => {
+                    match serde_json::from_str::<ResponseMessage>(&text) {
+                        Ok(response) => {
+                            if !response.text.trim().is_empty() {
+                                let result_text = response.text.trim().to_string();
+
+                                if with_auto_input {
+                                    // 复制到剪贴板
+                                    match copy_to_clipboard(&result_text) {
+                                        Ok(_) => println!("📋 识别结果已复制到剪贴板"),
+                                        Err(e) => eprintln!("❌ 复制到剪贴板失败: {}", e),
+                                    }
+                                }
+
+                                return Ok(result_text);
+                            }
+                        }
+                        Err(_) => {
+                            // 忽略非识别结果的消息
+                        }
+                    }
+                }
+                Ok(Message::Close(_)) => {
+                    return Err("连接已关闭".into());
+                }
+                Err(e) => {
+                    return Err(format!("消息接收错误: {}", e).into());
+                }
+                _ => {}
+            }
+        }
+        Err("没有收到识别结果".into())
+    })
+    .await;
+
+    match timeout {
+        Ok(result) => result,
+        Err(_) => Err("等待识别结果超时".into()),
+    }
+}
+
+fn copy_to_clipboard(text: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let opts = Options::new();
+    opts.copy(
+        Source::Bytes(text.as_bytes().to_vec().into()),
+        MimeType::Autodetect,
+    )?;
+
+    Ok(())
+}
+
+async fn run_interactive_mode(
+    _stream: impl StreamTrait,
+    audio_buffer: AudioBuffer,
+    with_auto_input: bool,
+    output_path: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut write, mut read) = connect_funasr().await?;
+
+    println!("🎯 交互式录音识别模式");
     println!("💡 按 Enter 键开始/停止录音，输入 'quit' 退出\n");
 
-    // 主交互循环
     loop {
         print!("🎙️ 按 Enter 开始录音 (或输入 'quit' 退出): ");
         io::stdout().flush()?;
@@ -290,7 +501,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         if input.is_empty() {
-            // 开始录音
             audio_buffer.start_recording();
 
             print!("🔴 录音中... 按 Enter 停止: ");
@@ -299,116 +509,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut input = String::new();
             io::stdin().read_line(&mut input)?;
 
-            // 停止录音并获取数据
             let samples = audio_buffer.stop_recording();
 
-            if samples.is_empty() {
-                println!("❌ 没有录制到音频数据，请重试");
-                continue;
-            }
-
-            if samples.len() < 8000 {
-                // 少于0.5秒
-                println!(
-                    "⚠️ 录音时间太短 ({:.2}秒)，建议录制至少1秒",
-                    samples.len() as f32 / 16000.0
-                );
-            }
-
-            // 保存为 my.wav
-            if let Err(e) = save_wav_file(&samples, 16000, "my.wav") {
-                eprintln!("❌ 保存音频文件失败: {}", e);
-                continue;
-            }
-
-            // 首先发送配置消息（与Python客户端对齐）
-            let config_msg = ConfigMessage {
-                mode: "offline".to_string(),   // 与Python参数一致
-                chunk_size: vec![5, 10, 5],    // [5,10,5] 标准配置
-                audio_fs: 16000,               // 音频采样率
-                wav_name: "my".to_string(),    // WAV文件名
-                wav_format: "pcm".to_string(), // PCM格式
-                is_speaking: true,             // 开始说话标志
-                hotwords: "".to_string(),      // 空热词
-                itn: true,                     // 启用反向文本归一化
-            };
-
-            let config_json = serde_json::to_string(&config_msg)?;
-            println!("📤 发送配置: {}", config_json);
-            write.send(Message::Text(config_json.into())).await?;
-
-            // 发送音频数据到服务器
-            let pcm_data = convert_f32_to_pcm16(&samples);
-            println!("📤 发送音频数据... ({} 字节)", pcm_data.len());
-
-            if let Err(e) = write.send(Message::Binary(pcm_data.into())).await {
-                eprintln!("❌ 发送音频失败: {}", e);
-                continue;
-            }
-
-            // 发送结束标志（与Python客户端一致）
-            let end_msg = EndMessage { is_speaking: false };
-            let end_json = serde_json::to_string(&end_msg)?;
-            println!("📤 发送结束标志: {}", end_json);
-            write.send(Message::Text(end_json.into())).await?;
-
-            // 等待并显示识别结果
-            println!("⏳ 等待识别结果...");
-
-            // 创建一个超时机制
-            let timeout = tokio::time::timeout(Duration::from_secs(15), async {
-                while let Some(message) = read.next().await {
-                    match message {
-                        Ok(Message::Text(text)) => {
-                            match serde_json::from_str::<ResponseMessage>(&text) {
-                                Ok(response) => {
-                                    if !response.text.trim().is_empty() {
-                                        println!("\n🎯 ===== 识别结果 =====");
-                                        println!("📝 内容: {}", response.text);
-                                        println!("🏷️  模式: {}", response.mode);
-                                        println!("✅ 完成: {}", response.is_final);
-                                        println!("📁 文件: {}", response.wav_name);
-                                        if let Some(timestamp) = &response.timestamp {
-                                            println!("⏰ 时间戳: {}", timestamp);
-                                        }
-                                        println!("=====================\n");
-                                        return Ok(());
-                                    }
-                                }
-                                Err(_) => {
-                                    if !text.trim().is_empty() && !text.contains("heartbeat") {
-                                        println!("📨 服务器消息: {}", text);
-                                    }
-                                }
-                            }
-                        }
-                        Ok(Message::Binary(data)) => {
-                            println!("📦 收到二进制数据: {} 字节", data.len());
-                        }
-                        Ok(Message::Close(_)) => {
-                            println!("🔌 连接已关闭");
-                            return Err("连接关闭");
-                        }
-                        Err(e) => {
-                            eprintln!("❌ 消息接收错误: {}", e);
-                            return Err("接收错误");
-                        }
-                        _ => {}
+            match process_audio_recognition(
+                samples,
+                &mut write,
+                &mut read,
+                with_auto_input,
+                output_path,
+            )
+            .await
+            {
+                Ok(result) => {
+                    if with_auto_input {
+                        println!("{}", result);
+                    } else {
+                        println!("\n🎯 ===== 识别结果 =====");
+                        println!("📝 内容: {}", result);
+                        println!("=====================\n");
                     }
                 }
-                Err("没有收到消息")
-            })
-            .await;
-
-            match timeout {
-                Ok(Ok(_)) => {
-                    // 成功收到识别结果
-                }
-                Ok(Err(e)) => {
-                    eprintln!("❌ 处理消息时出错: {}", e);
-                }
-                Err(_) => {
-                    println!("⏰ 等待识别结果超时，请重试");
+                Err(e) => {
+                    eprintln!("❌ 识别失败: {}", e);
                 }
             }
         } else {
@@ -416,6 +538,103 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    println!("🎯 程序结束");
+    Ok(())
+}
+
+async fn run_auto_mode(
+    _stream: impl StreamTrait,
+    audio_buffer: AudioBuffer,
+    silence_duration: Duration,
+    with_auto_input: bool,
+    output_path: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut write, mut read) = connect_funasr().await?;
+
+    println!("🎯 自动录音识别模式");
+    println!(
+        "🔇 静音阈值: {:.3}",
+        *audio_buffer.silence_threshold.lock().unwrap()
+    );
+    println!("⏱️ 静音持续时间: {:.1} 秒", silence_duration.as_secs_f32());
+    println!("🎙️ 开始监听音频...\n");
+
+    // 等待检测到音频活动
+    println!("👂 等待音频输入...");
+
+    // 开始录音
+    audio_buffer.start_recording();
+
+    // 等待有音频输入
+    while !audio_buffer.has_audio() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    println!("🎵 检测到音频，开始录制...");
+
+    // 等待静音
+    loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        if audio_buffer.should_stop_auto_recording(silence_duration) {
+            break;
+        }
+    }
+
+    println!("🔇 检测到静音，停止录制...");
+    let samples = audio_buffer.stop_recording();
+
+    match process_audio_recognition(samples, &mut write, &mut read, with_auto_input, output_path)
+        .await
+    {
+        Ok(result) => {
+            if with_auto_input {
+                // 只输出识别文本，不包含其他信息
+                println!("{}", result);
+            } else {
+                println!("\n🎯 ===== 识别结果 =====");
+                println!("📝 内容: {}", result);
+                println!("=====================\n");
+            }
+        }
+        Err(e) => {
+            eprintln!("❌ 识别失败: {}", e);
+        }
+    }
+
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cli = Cli::parse();
+
+    match &cli.command {
+        Commands::Run(args) => {
+            println!("🎤 FunASR 语音识别客户端");
+
+            let (_stream, audio_buffer) = setup_audio_device(args.silence_threshold).await?;
+            let silence_duration = Duration::from_secs_f32(args.silence_duration);
+
+            if args.interactive {
+                run_interactive_mode(
+                    _stream,
+                    audio_buffer,
+                    args.with_auto_input,
+                    args.output.as_deref(),
+                )
+                .await?;
+            } else {
+                run_auto_mode(
+                    _stream,
+                    audio_buffer,
+                    silence_duration,
+                    args.with_auto_input,
+                    args.output.as_deref(),
+                )
+                .await?;
+            }
+        }
+    }
+
     Ok(())
 }
