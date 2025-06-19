@@ -17,5 +17,6 @@
   ```
   - ~~调研合适的支持跨平台的可以在当前光标下模拟输入, 或者使用剪贴板来实现语音转文字工作~~
     - 经过充分调研, 直接的实现是地狱难度级别的, wayland 环境对相关模拟输入的支持不太完整, 没有比较好的体验
-  - [ ] 调研能否实现一个类似 https://fcitx-im.org/wiki/Unicode ([fcitx5/src/modules/unicode/CMakeLists.txt at 0f26cf3262338e62b7a56c0d51e2b17b60e6315f · fcitx/fcitx5](https://github.com/fcitx/fcitx5/blob/0f26cf3262338e62b7a56c0d51e2b17b60e6315f/src/modules/unicode/CMakeLists.txt)) 的模块/插件, 让输入法来实现上屏工作, 以简化这个实现的难度
+  - [x] 调研能否实现一个类似 https://fcitx-im.org/wiki/Unicode ([fcitx5/src/modules/unicode/CMakeLists.txt at 0f26cf3262338e62b7a56c0d51e2b17b60e6315f · fcitx/fcitx5](https://github.com/fcitx/fcitx5/blob/0f26cf3262338e62b7a56c0d51e2b17b60e6315f/src/modules/unicode/CMakeLists.txt)) 的模块/插件, 让输入法来实现上屏工作, 以简化这个实现的难度
+    - 见: https://github.com/StrayDragon/fcitx5-oratio
 

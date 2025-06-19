@@ -7,10 +7,17 @@ init:
 build: init
 	docker build -t funasr-cpu-x-oratio .
 
+restart:
+	docker restart funasr-cpu-x-oratio
+
 stop:
 	docker stop funasr-cpu-x-oratio
 
 run: build
-	docker run --name funasr-cpu-x-oratio -d -p 10095:10095 \
-		-v $PWD/funasr-runtime-resources/models:/workspace/models \
-		funasr-cpu-x-oratio
+    @if [ -z "$$(docker ps -q -f name=funasr-cpu-x-oratio)" ]; then \
+        docker run --name funasr-cpu-x-oratio -d -p 10095:10095 \
+            -v $PWD/funasr-runtime-resources/models:/workspace/models \
+            funasr-cpu-x-oratio; \
+    else \
+        just restart; \
+    fi
