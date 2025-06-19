@@ -1,2 +1,11 @@
 # oratio
-Self-hosted, cross-platform, privacy speech-to-text input tool
+
+## 目标
+
+自托管、跨平台、注重隐私的语音转文字输入工具
+
+## 路线图
+
+- 目前仅支持作者自己环境的使用 Hyprland (Archlinux)，注意不要过度设计和过早优化
+  - [ ] 一个简单的可以和 funasr-offline 模式交互的客户端, 支持最基本的交互和最简单逻辑: 调用麦克风录音然后发给自建的funasr-offline服务, 将识别结果显示在console中
+  - [ ] 调研合适的支持跨平台的可以在当前光标下模拟输入, 或者使用剪贴板来实现语音转文字工作
