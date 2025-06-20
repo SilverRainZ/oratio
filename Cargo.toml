@@ -1,7 +1,14 @@
 [package]
-name = "rust_audio_client"
+name = "oratio"
 version = "0.1.0"
 edition = "2024"
+license-file = "LICENSE"
+authors = ["L8ng <straydragonl@foxmail.com>"]
+description = "speech recognition client, now support FunASR offline mode"
+repository = "https://github.com/StrayDragon/oratio"
+readme = "README.md"
+keywords = ["cli", "ASR", "audio", "speech", "recognition", "FunASR", "offline"]
+categories = ["Command-line interface"]
 
 [dependencies]
 tokio = { version = "1.45.1", features = ["full"] }

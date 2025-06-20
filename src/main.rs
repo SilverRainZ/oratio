@@ -13,8 +13,8 @@ use wl_clipboard_rs::copy::{MimeType, Options, Source};
 
 /// FunASR 交互式语音识别客户端
 #[derive(Parser)]
-#[command(name = "rust_audio_client")]
-#[command(about = "A FunASR speech recognition client", long_about = None)]
+#[command(name = "oratio")]
+#[command(about = "speech recognition client, now support FunASR offline mode", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -22,35 +22,38 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// 运行语音识别
     Run(RunArgs),
 }
 
 #[derive(Args)]
 struct RunArgs {
-    /// 交互式模式 - 手动控制录音开始和停止
+    /// [CLI] interactive mode - manually control the start and stop of recording
     #[arg(long)]
     interactive: bool,
 
-    /// 自动输入模式 - 将识别结果复制到剪贴板
-    #[arg(long)]
-    with_auto_input: bool,
-
-    /// 启用友好提示信息，默认只输出识别结果
+    /// friendly mode - show some interactive tips
     #[arg(long)]
     friendly: bool,
 
-    /// 音频静音阈值（0.0-1.0），低于此值视为静音
+    /// silence threshold - if the audio is below this value, it is considered silent
     #[arg(long, default_value = "0.10")]
     silence_threshold: f32,
 
-    /// 静音持续时间（秒），超过此时间则停止录音
+    /// silence duration - if the audio is silent for this duration, the recording will be stopped
     #[arg(long, default_value = "2.0")]
     silence_duration: f32,
 
-    /// 音频输出文件路径（可选）- 如果指定，将保存录音为WAV文件
+    /// save audio file - if specified, the recording will be saved as a WAV file
     #[arg(long)]
-    output: Option<String>,
+    save_audio_path: Option<String>,
+
+    /// copy the recognition result to the clipboard
+    #[arg(long)]
+    copy_to_clipboard: bool,
+
+    /// ASR service config path or identifier
+    #[arg(long, default_value = "_demo_")]
+    asr_service_config: String,
 }
 
 /// FunASR 配置消息 (首次连接)
@@ -408,7 +411,7 @@ async fn process_audio_recognition(
             tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
         >,
     >,
-    with_auto_input: bool,
+    should_copy_to_clipboard: bool,
     output_path: Option<&str>,
     friendly: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
@@ -461,7 +464,7 @@ async fn process_audio_recognition(
                             if !response.text.trim().is_empty() {
                                 let result_text = response.text.trim().to_string();
 
-                                if with_auto_input {
+                                if should_copy_to_clipboard {
                                     // 复制到剪贴板
                                     match copy_to_clipboard(&result_text) {
                                         Ok(_) => {
@@ -513,7 +516,7 @@ fn copy_to_clipboard(text: &str) -> Result<(), Box<dyn std::error::Error>> {
 async fn run_interactive_mode(
     _stream: impl StreamTrait,
     audio_buffer: AudioBuffer,
-    with_auto_input: bool,
+    should_copy_to_clipboard: bool,
     output_path: Option<&str>,
     friendly: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -558,19 +561,21 @@ async fn run_interactive_mode(
                 samples,
                 &mut write,
                 &mut read,
-                with_auto_input,
+                should_copy_to_clipboard,
                 output_path,
                 friendly,
             )
             .await
             {
                 Ok(result) => {
-                    if !friendly || with_auto_input {
-                        println!("{}", result);
-                    } else {
+                    // 默认直接输出结果
+                    // 如果是 friendly 模式且不复制到剪贴板，则格式化输出
+                    if friendly && !should_copy_to_clipboard {
                         println!("\n🎯 ===== 识别结果 =====");
                         println!("📝 内容: {}", result);
                         println!("=====================\n");
+                    } else {
+                        println!("{}", result);
                     }
                 }
                 Err(e) => {
@@ -589,8 +594,8 @@ async fn run_auto_mode(
     _stream: impl StreamTrait,
     audio_buffer: AudioBuffer,
     silence_duration: Duration,
-    with_auto_input: bool,
-    output_path: Option<&str>,
+    should_copy_to_clipboard: bool,
+    save_audio_path: Option<&str>,
     friendly: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut write, mut read) = connect_funasr(friendly).await?;
@@ -638,22 +643,21 @@ async fn run_auto_mode(
         samples,
         &mut write,
         &mut read,
-        with_auto_input,
-        output_path,
+        should_copy_to_clipboard,
+        save_audio_path,
         friendly,
     )
     .await
     {
         Ok(result) => {
-            if !friendly {
-                println!("{}", result);
-            } else if with_auto_input {
-                // 只输出识别文本，不包含其他信息
-                println!("{}", result);
-            } else {
+            // 默认直接输出结果
+            // 如果是 friendly 模式且不复制到剪贴板，则格式化输出
+            if friendly && !should_copy_to_clipboard {
                 println!("\n🎯 ===== 识别结果 =====");
                 println!("📝 内容: {}", result);
                 println!("=====================\n");
+            } else {
+                println!("{}", result);
             }
         }
         Err(e) => {
@@ -674,6 +678,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("🎤 FunASR 语音识别客户端");
             }
 
+            if args.asr_service_config != "_demo_" {
+                eprintln!(
+                    "❌ asr service config is not supported yet, now only support default value '_demo_'"
+                );
+                return Ok(());
+            }
+
             let (_stream, audio_buffer) =
                 setup_audio_device(args.silence_threshold, args.friendly).await?;
             let silence_duration = Duration::from_secs_f32(args.silence_duration);
@@ -682,8 +693,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 run_interactive_mode(
                     _stream,
                     audio_buffer,
-                    args.with_auto_input,
-                    args.output.as_deref(),
+                    args.copy_to_clipboard,
+                    args.save_audio_path.as_deref(),
                     args.friendly,
                 )
                 .await?;
@@ -692,8 +703,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _stream,
                     audio_buffer,
                     silence_duration,
-                    args.with_auto_input,
-                    args.output.as_deref(),
+                    args.copy_to_clipboard,
+                    args.save_audio_path.as_deref(),
                     args.friendly,
                 )
                 .await?;

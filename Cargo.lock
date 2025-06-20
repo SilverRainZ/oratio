@@ -761,6 +761,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4895175b425cb1f87721b59f0f286c2092bd4af812243672510e1ac53e2e0ad"
 
 [[package]]
+name = "oratio"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "cpal",
+ "futures-util",
+ "hound",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "wl-clipboard-rs",
+]
+
+[[package]]
 name = "os_pipe"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -908,21 +923,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d04b7d0ee6b4a0207a0a7adb104d23ecb0b47d6beae7152d0fa34b692b29fd6"
 dependencies = [
  "bitflags 2.9.1",
-]
-
-[[package]]
-name = "rust_audio_client"
-version = "0.1.0"
-dependencies = [
- "clap",
- "cpal",
- "futures-util",
- "hound",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "wl-clipboard-rs",
 ]
 
 [[package]]
