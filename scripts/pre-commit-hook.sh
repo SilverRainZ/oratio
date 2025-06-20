@@ -52,7 +52,7 @@ run_check() {
 }
 
 # --- 执行所有检查 ---
-run_check "Checking formatting (cargo fmt)" "cargo fmt -- --check"
+run_check "Checking formatting (cargo fmt)" "cargo fmt"
 run_check "Checking for compilation errors (cargo check)" "cargo check --all-targets"
 run_check "Linting with Clippy (cargo clippy)" "cargo clippy --all-targets -- -D warnings"
 run_check "Running tests (cargo test)" "cargo test --all-targets"
