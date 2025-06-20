@@ -7,8 +7,8 @@ authors = ["L8ng <straydragonl@foxmail.com>"]
 description = "speech recognition client, now support FunASR offline mode"
 repository = "https://github.com/StrayDragon/oratio"
 readme = "README.md"
-keywords = ["cli", "ASR", "audio", "speech", "recognition", "FunASR", "offline"]
-categories = ["Command-line interface"]
+keywords = ["ASR", "audio-to-text", "FunASR", "self-hosted"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 tokio = { version = "1.45.1", features = ["full"] }
