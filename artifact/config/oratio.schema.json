@@ -1,0 +1,142 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OratioConfigV1",
+  "type": "object",
+  "properties": {
+    "asr": {
+      "$ref": "#/definitions/AsrRootConfig"
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AsrModelConfig"
+      }
+    },
+    "version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "asr",
+    "models"
+  ],
+  "definitions": {
+    "AsrModelConfig": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "chunkSize": {
+              "type": "array",
+              "default": [
+                5,
+                10,
+                5
+              ],
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "hotwords": {
+              "type": "string",
+              "default": ""
+            },
+            "itn": {
+              "type": "boolean",
+              "default": true
+            },
+            "mode": {
+              "type": "string",
+              "default": "offline"
+            },
+            "name": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string",
+              "const": "funasr"
+            },
+            "wsUrl": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "name",
+            "wsUrl"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "apiBase": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "apiKeyEnv": {
+              "type": "string",
+              "default": "OPENAI_API_KEY"
+            },
+            "language": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "prompt": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "provider": {
+              "type": "string",
+              "const": "openai"
+            },
+            "temperature": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "float"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "name",
+            "model"
+          ]
+        }
+      ]
+    },
+    "AsrRootConfig": {
+      "type": "object",
+      "properties": {
+        "use": {
+          "description": "The selected ASR model name (must exist in `models[].name`)",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "use"
+      ]
+    }
+  }
+}

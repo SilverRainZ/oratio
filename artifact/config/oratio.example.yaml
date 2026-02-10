@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=./oratio.schema.json
+#
+# Oratio configuration (version 1)
+#
+# Usage (recommended):
+#   cp artifact/config/oratio.example.yaml ./oratio.yaml
+#   cargo run -- config schema --output ./oratio.schema.json
+#   cargo run -- run --config ./oratio.yaml --friendly
+#
+# If you want to edit this file in-place:
+#   just gen-config-schema
+
+version: 1
+
+asr:
+  # Select which model entry to use (by models[].name)
+  use: funasr-local
+
+models:
+  # FunASR provider (self-hosted, websocket)
+  - name: funasr-local
+    provider: funasr
+    wsUrl: ws://127.0.0.1:10095
+    mode: offline
+    chunkSize: [5, 10, 5]
+    hotwords: ""
+    itn: true
+
+  # OpenAI Audio transcriptions provider
+  # - Put your API key in an env var (default: OPENAI_API_KEY)
+  # - Switch `asr.use` to this model name to enable
+  - name: openai-official
+    provider: openai
+    apiBase: https://api.openai.com/v1
+    apiKeyEnv: OPENAI_API_KEY
+    model: whisper-1
+    language: zh
+    prompt: ""
+    temperature: 0
+
+  # Example: OpenAI-compatible local endpoint
+  # - name: openai-local
+  #   provider: openai
+  #   apiBase: http://127.0.0.1:8080/v1
+  #   apiKeyEnv: OPENAI_API_KEY_LOCAL
+  #   model: whisper-1

@@ -17,6 +17,11 @@ cpal = "0.16.0"
 futures-util = "0.3.31"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
+serde_yaml = "0.9.34"
 hound = "3.5.1"
 wl-clipboard-rs = "0.9.2"
 clap = { version = "4.5.40", features = ["derive"] }
+async-openai = { version = "0.32.4", features = ["audio"] }
+async-trait = "0.1.86"
+schemars = "1.2.1"
+url = "2.5.4"
