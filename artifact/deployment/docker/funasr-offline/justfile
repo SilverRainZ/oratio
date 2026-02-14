@@ -14,7 +14,7 @@ stop:
 	docker stop funasr-cpu-x-oratio
 
 run: build
-    @if [ -z "$$(docker ps -q -f name=funasr-cpu-x-oratio)" ]; then \
+    @if [ -z "$(docker ps -q -f name=funasr-cpu-x-oratio)" ]; then \
         docker run --name funasr-cpu-x-oratio -d -p 10095:10095 \
             -v $PWD/funasr-runtime-resources/models:/workspace/models \
             funasr-cpu-x-oratio; \
